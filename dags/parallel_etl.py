@@ -7,7 +7,7 @@ from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.sdk import dag, task
 
 
-CONN_ID = "olist_dw"
+CONN_ID = "olist_portfolio"
 
 RAW = {
     "customers": "customer_id, customer_unique_id, customer_zip_code_prefix, customer_city, customer_state",

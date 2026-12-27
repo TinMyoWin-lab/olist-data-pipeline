@@ -14,7 +14,7 @@ from airflow.providers.standard.operators.bash import BashOperator
 
 SCRIPT = os.getenv("ETL_SCRIPT", "/opt/airflow/project/scripts/etl_pipeline.py")
 PROJECT = Path(SCRIPT).resolve().parents[1]
-CONN = "olist_dw"
+CONN = "olist_portfolio"
 STEP_NAME = "etl_pipeline"
 DIMS = ["customer", "product", "seller"]
 STEP_OF_TASK = {"gate1_raw": "gate1", "gate2_staging": "staging",
@@ -33,11 +33,11 @@ INPUT = 'args=(); if [[ -n "$ITEMS_FILE" ]]; then args=(--items "$ITEMS_FILE"); 
 DB_ENV = {
     "ETL_RUN_ID": "{{ run_id }}",
     "ITEMS_FILE": "{{ params.items_file or '' }}",
-    "OLIST_DB_HOST": "{{ conn.olist_dw.host }}",
-    "DB_PORT": "{{ conn.olist_dw.port }}",
-    "DB_NAME": "{{ conn.olist_dw.schema }}",
-    "DB_USER": "{{ conn.olist_dw.login }}",
-    "DB_PASSWORD": "{{ conn.olist_dw.password }}",
+    "OLIST_DB_HOST": "{{ conn.olist_portfolio.host }}",
+    "DB_PORT": "{{ conn.olist_portfolio.port }}",
+    "DB_NAME": "{{ conn.olist_portfolio.schema }}",
+    "DB_USER": "{{ conn.olist_portfolio.login }}",
+    "DB_PASSWORD": "{{ conn.olist_portfolio.password }}",
 }
 
 
