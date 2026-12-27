@@ -13,6 +13,7 @@ __pycache__/
 data/
 logs/
 *.csv
+!/tests/integration/fixtures/*.csv
 *.parquet
 *.dump
 *.zip
