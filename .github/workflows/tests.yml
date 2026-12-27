@@ -23,3 +23,31 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Run unit tests
         run: python -m pytest -q
+
+  integration:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: postgres
+            name: PostgreSQL 16 integration
+          - suite: airflow
+            name: Airflow DAG tests
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        if: matrix.suite == 'postgres'
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install pipeline dependencies
+        if: matrix.suite == 'postgres'
+        run: python -m pip install -r requirements.txt
+      - name: Run integration suite
+        run: bash tests/integration/run.sh "${{ matrix.suite }}"

@@ -105,12 +105,22 @@ psql -X -h localhost -U postgres -d olist_portfolio -f sql/analysis/lowest_rated
 
 ## Automated tests
 
-[GitHub Actions](.github/workflows/tests.yml) runs the Python 3.12 unit tests on every push to any branch. The tests cover order cleanup, delivery dates, review keys, incremental loads and quarantine rules. They run without a database, CSV files or credentials.
+[GitHub Actions](.github/workflows/tests.yml) runs three independent jobs on every push to any branch.
 
-After installing the dependencies, run the same suite locally.
+| Job | What it verifies |
+| --- | --- |
+| Python 3.12 | Order cleanup, delivery dates, review keys, incremental selection and quarantine rules |
+| PostgreSQL 16 | Schema bootstrap, full refresh, validation, incremental inserts and a repeat load |
+| Airflow 3.4 | Two runs of `parallel_etl` and one run of `olist_etl` using `airflow dags test` |
+
+Each integration job starts its own temporary PostgreSQL container and loads [synthetic orders](tests/integration/fixtures). Both jobs check fact counts, amounts, dimension keys, delivery flags and the purchase watermark, then execute the analysis queries. The Airflow job executes tasks locally inside the Airflow image without starting the scheduler or Celery workers.
+
+Run these commands from the repository root after installing the Python dependencies. The last two commands require Docker. No Kaggle download, warehouse credentials or existing database are needed for these tests.
 
 ```bash
 python -m pytest -q
+bash tests/integration/run.sh postgres
+bash tests/integration/run.sh airflow
 ```
 
 ## Data quality gates
