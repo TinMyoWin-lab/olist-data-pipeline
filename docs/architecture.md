@@ -62,7 +62,9 @@ docker compose --env-file airflow/.env up airflow-init
 docker compose --env-file airflow/.env up -d
 ```
 
-Open [Airflow](http://localhost:8080) and add a Postgres connection named `olist_dw`. Use `host.docker.internal`, the host's PostgreSQL port, database and credentials. The host must accept connections from the Docker network. Enable only the DAG you intend to run.
+Both DAGs use connection ID `olist_portfolio`. In [Airflow](http://localhost:8080), create a Postgres connection with that ID. Set Host to `host.docker.internal`, Database to `olist_portfolio` and Port to the host’s PostgreSQL port. Use the login and password from the root `.env`. The host must accept connections from the Docker network.
+
+To configure the connection through Compose instead of the UI, uncomment `AIRFLOW_CONN_OLIST_PORTFOLIO` in `airflow/.env`, fill in the connection details and rerun `docker compose --env-file airflow/.env up -d`. The JSON field `schema` specifies the database name. Enable only the DAG you intend to run.
 
 Email is optional. Set `OLIST_ALERT_TO` and `OLIST_ALERT_FROM` before starting Compose and configure `smtp_default` for `mailpit` on port 1025. Read local messages at [Mailpit](http://localhost:8025).
 

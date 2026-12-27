@@ -35,23 +35,23 @@ Python 3.12, pandas and SQLAlchemy handle the batch jobs. PostgreSQL 16 stores t
 Use a dedicated database. The bootstrap replaces raw and staging data, and the full refresh rebuilds all three fact tables. Run from the repository root with PostgreSQL client tools and a local PostgreSQL server.
 
 1. Extract the nine dataset CSVs into `data/raw/` with their original filenames.
-2. Create the environment and database on first setup.
+2. Create the Python environment and local configuration.
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 cp -n .env.example .env
-createdb -h localhost -U postgres olist_dw
 ```
 
-3. Set the database credentials in `.env`. Use the same host, user and database for the psql commands below.
+3. Set the database credentials in `.env`. Run `createdb` only on first setup. The commands use PostgreSQL’s default port (5432). For a different port, set `DB_PORT` in `.env` and pass the same port to `createdb` and `psql` with `-p`.
 
 ```bash
-psql -X -h localhost -U postgres -d olist_dw -f sql/bootstrap.sql
+createdb -h localhost -U postgres olist_portfolio
+psql -X -h localhost -U postgres -d olist_portfolio -f sql/bootstrap.sql
 python scripts/load_warehouse.py
-psql -X -h localhost -U postgres -d olist_dw -f sql/analysis/delivery_reviews.sql
-psql -X -h localhost -U postgres -d olist_dw -f sql/analysis/delivery_hotspots.sql
+psql -X -h localhost -U postgres -d olist_portfolio -f sql/analysis/delivery_reviews.sql
+psql -X -h localhost -U postgres -d olist_portfolio -f sql/analysis/delivery_hotspots.sql
 ```
 
 The refresh checks row counts, measures and key stability by loading the same snapshot twice in one transaction.
@@ -72,4 +72,4 @@ The first incremental run after a full refresh skips existing item keys and reco
 
 ## Airflow
 
-Follow the [local Airflow setup](docs/architecture.md#local-airflow) to run [olist_etl](dags/olist_etl.py) daily or [parallel_etl](dags/parallel_etl.py) manually. The analysis above runs without Docker.
+Both DAGs use the Postgres connection ID `olist_portfolio` and the database `olist_portfolio`. Follow the [local Airflow setup](docs/architecture.md#local-airflow) to run [olist_etl](dags/olist_etl.py) daily or [parallel_etl](dags/parallel_etl.py) manually. The analysis above runs without Docker.
