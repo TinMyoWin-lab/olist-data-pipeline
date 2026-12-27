@@ -1,5 +1,7 @@
 # Olist delivery performance
 
+[![Tests](https://github.com/TinMyoWin-lab/olist-data-pipeline/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/TinMyoWin-lab/olist-data-pipeline/actions/workflows/tests.yml)
+
 This pipeline loads nine CSVs from the [Olist Brazilian E-Commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) into PostgreSQL to measure how delivery delays relate to customer reviews.
 
 **How much do scores change when an order arrives late?**
@@ -101,10 +103,21 @@ psql -X -h localhost -U postgres -d olist_portfolio -f sql/analysis/monthly_revi
 psql -X -h localhost -U postgres -d olist_portfolio -f sql/analysis/lowest_rated_states.sql
 ```
 
-## Data quality gates
+## Automated tests
+
+[GitHub Actions](.github/workflows/tests.yml) runs the Python 3.12 unit tests on every push to any branch. The tests cover order cleanup, delivery dates, review keys, incremental loads and quarantine rules. They run without a database, CSV files or credentials.
+
+After installing the dependencies, run the same suite locally.
 
 ```bash
 python -m pytest -q
+```
+
+## Data quality gates
+
+Run these checks against the populated warehouse.
+
+```bash
 python scripts/validate.py
 python scripts/etl_pipeline.py
 ```
