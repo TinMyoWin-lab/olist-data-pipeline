@@ -329,7 +329,9 @@ def new_rows(orders, items, wm_from):
     if wm_from is None:
         new_orders = orders
     else:
-        new_orders = orders[orders["purchase_ts"] > pd.Timestamp(wm_from)]
+        # Undated orders must reach quarantine even after the first successful load.
+        purchased = orders["purchase_ts"]
+        new_orders = orders[purchased.isna() | purchased.gt(pd.Timestamp(wm_from))]
     # items of the new orders; items whose order is not in the file wait for a later run
     new_items = items[items["order_id"].isin(new_orders["order_id"])]
     orphans = int((~items["order_id"].isin(orders["order_id"])).sum())
@@ -636,12 +638,15 @@ def step_staging(log_conn, conn, run_id, paths, s):
         s["message"] = "nothing new after the watermark"
         return                                                    # steps 3 and 4 see rows_read = 0
 
-    # the plan: from ALL new orders, before quarantine, so bad orders are not read again
-    wm_to = new_orders["purchase_ts"].max().to_pydatetime()
-
     log.info("GATE 2")
     good_orders, good_items, n_bad = gate2_staging(
         log_conn, run_id, raw["orders"], raw["items"], new_orders, new_items, dims, orphans)
+
+    latest = new_orders["purchase_ts"].max()
+    if pd.isna(latest):
+        s.update(rows_rejected=n_bad, message="No dated orders. Watermark unchanged.")
+        return
+    wm_to = latest.to_pydatetime()
 
     log.info("LOAD staging")
     with conn:
@@ -657,7 +662,7 @@ def step_staging(log_conn, conn, run_id, paths, s):
 def step_dim(name, log_conn, conn, run_id, paths, s):
     planned_rows, wm_from, wm_to = read_plan(log_conn, run_id)
     s["wm_from"] = s["wm_to"] = wm_from                           # only the fact step moves it
-    if planned_rows == 0:
+    if planned_rows == 0 or wm_from == wm_to:
         s["message"] = "nothing new after the watermark"
         return
 
@@ -676,7 +681,7 @@ def step_dim(name, log_conn, conn, run_id, paths, s):
 def step_fact(log_conn, conn, run_id, paths, s):
     planned_rows, wm_from, wm_to = read_plan(log_conn, run_id)
     s["wm_from"] = s["wm_to"] = wm_from
-    if planned_rows == 0:
+    if planned_rows == 0 or wm_from == wm_to:
         s["message"] = "nothing new after the watermark"
         return
 
