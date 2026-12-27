@@ -1,6 +1,8 @@
 # Olist delivery performance
 
-How much do review scores change when an order arrives late? This PostgreSQL warehouse connects deliveries, payments and reviews from the [Olist Brazilian E-Commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce).
+This pipeline loads nine CSVs from the [Olist Brazilian E-Commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) into PostgreSQL to measure how delivery delays relate to customer reviews.
+
+**How much do scores change when an order arrives late?**
 
 Across **96,470 delivered orders**, late orders averaged **2.27 stars**, compared with **4.29** for orders delivered on time.
 
@@ -21,6 +23,8 @@ flowchart LR
     R --> S[Staging procedures]
     S --> W[Python warehouse refresh]
     W --> DW[Star schema]
+    R --> P[Parallel dimension and fact loads]
+    P --> DW
     CSV --> I[Incremental order items]
     I --> Q[Quality checks]
     Q --> DW
@@ -28,9 +32,29 @@ flowchart LR
     DW --> A[Delivery analysis]
 ```
 
-Python 3.12, pandas and SQLAlchemy handle the batch jobs. PostgreSQL 16 stores the data and run history. Airflow 3 schedules incremental loads. See the [data model and run modes](docs/architecture.md).
+## Tech stack
 
-## Reproduce the analysis
+- Python 3.12, pandas, psycopg2 and SQLAlchemy for ingestion and validation
+- PostgreSQL 16 for storage, transformations and analysis
+- Apache Airflow 3.4 with Docker Compose for scheduling and task dependencies
+
+## Data model
+
+The [star schema](docs/architecture.md#data-model) has five dimensions and three fact tables. Each table keeps its own grain.
+
+| Fact table | One row per | Primary key |
+| --- | --- | --- |
+| `dw.fact_order_items` | Item in an order | `order_id, order_item_id` |
+| `dw.fact_payments` | Payment sequence in an order | `order_id, payment_sequential` |
+| `dw.fact_reviews` | Review associated with an order | `review_id, order_id` |
+
+## Design decisions
+
+- **Separate facts.** An order with two items and three payments would produce six rows in a direct join. The delivery analysis reduces items and reviews to one row per order before joining.
+- **Persistent staging.** Airflow tasks can run in separate processes. They exchange counts and read staged rows from PostgreSQL so a retry does not need to pass a DataFrame between workers.
+- **Calendar dates.** A package arriving at 18:00 on the promised date is on time. SQL and pandas compare dates, and leave the flag unknown when either date is missing.
+
+## Getting started
 
 Use a dedicated database. The bootstrap replaces raw and staging data, and the full refresh rebuilds all three fact tables. Run from the repository root with PostgreSQL client tools and a local PostgreSQL server.
 
@@ -56,7 +80,28 @@ psql -X -h localhost -U postgres -d olist_portfolio -f sql/analysis/delivery_hot
 
 The refresh checks row counts, measures and key stability by loading the same snapshot twice in one transaction.
 
-## Data quality
+## Example analysis
+
+**Which payment type has the highest total value?**
+
+```sql
+SELECT t.payment_type, sum(p.payment_value) AS total_brl
+FROM dw.fact_payments p
+JOIN dw.dim_payment_type t USING (payment_type_key)
+GROUP BY t.payment_type
+ORDER BY total_brl DESC
+LIMIT 1;
+```
+
+Credit cards accounted for **BRL 12,542,084.19**. The [complete results](docs/analysis.md) also show monthly review averages and the five lowest-rated customer states.
+
+```bash
+psql -X -h localhost -U postgres -d olist_portfolio -f sql/analysis/payment_types.sql
+psql -X -h localhost -U postgres -d olist_portfolio -f sql/analysis/monthly_reviews.sql
+psql -X -h localhost -U postgres -d olist_portfolio -f sql/analysis/lowest_rated_states.sql
+```
+
+## Data quality gates
 
 ```bash
 python -m pytest -q
@@ -64,12 +109,38 @@ python scripts/validate.py
 python scripts/etl_pipeline.py
 ```
 
-- **Files** must be nonempty and contain the required columns.
-- **Staging** rejects invalid keys and quarantines bad rows. The incremental job stops when a checked batch exceeds the larger of 10 rows and 1%.
-- **Warehouse** checks item counts, prices and dimension keys before committing the purchase watermark.
+| Gate | Checks | On failure |
+| --- | --- | --- |
+| Files | Presence, nonempty input, required columns and numeric fields | Stop before staging |
+| Incremental staging | Keys, dates, order status, prices and references | Reject duplicate keys. Quarantine bad rows and items from rejected orders. Stop if a batch exceeds the larger of 10 rows and 1% for orders or items. |
+| Incremental facts | Item counts, price totals, required dimension keys and inserts | Roll back the fact transaction and keep the previous watermark |
+| Parallel load | Required tables before extraction, then counts and sums for all three facts | Fail the DAG. Completed task transactions remain committed. |
 
 The first incremental run after a full refresh skips existing item keys and records the latest purchase timestamp. Run it again with unchanged files to verify that no new items load.
 
 ## Airflow
 
 Both DAGs use the Postgres connection ID `olist_portfolio` and the database `olist_portfolio`. Follow the [local Airflow setup](docs/architecture.md#local-airflow) to run [olist_etl](dags/olist_etl.py) daily or [parallel_etl](dags/parallel_etl.py) manually. The analysis above runs without Docker.
+
+### Verify a repeat load
+
+After the full refresh, trigger `parallel_etl` twice against the same raw snapshot. Wait for each run to finish and execute this command after each run.
+
+```bash
+psql -X -h localhost -U postgres -d olist_portfolio -f sql/checks/fact_totals.sql
+```
+
+All 12 tasks succeeded on the second run. The five dimension tasks finish before the three fact loads start. The final task compares row counts, price, freight, payment value and review score totals with staging.
+
+![Second parallel load with all 12 tasks successful in Airflow](docs/images/parallel_etl.png)
+
+The two runs produced identical counts and totals. The comparison below shows the saved psql output from each run.
+
+![Two runs with 112,650 items, 103,886 payments and 99,224 reviews each](docs/images/fact_totals.png)
+
+## Known limitations
+
+- The incremental job selects purchases strictly newer than its watermark. Late arrivals, corrections, new payments and new reviews require a snapshot refresh. Undated orders go to quarantine on every run until corrected.
+- The date dimension covers the loaded snapshot. Refresh it before processing purchases outside that range.
+- Run one writer at a time. The parallel job expects a complete snapshot and leaves existing dimension members unchanged. Use a full refresh for removals or changes to existing members.
+- A late multi-seller order counts against each participating seller in the ranking. The dataset cannot identify who caused the delay.
