@@ -93,6 +93,12 @@ FACT_KEYS = {
     "reviews": ("review_id", "order_id"),
 }
 
+MEASURES = {
+    "order_items": ("price", "freight_value"),
+    "payments": ("payment_value",),
+    "reviews": ("review_score",),
+}
+
 # Replace business IDs with warehouse keys without joining facts to each other.
 LOOKUPS = {
     "customer_id": "customer",
@@ -121,6 +127,21 @@ def stage(cur, name, query):
     tags=["olist", "etl"],
 )
 def parallel_etl():
+    @task
+    def check_tables():
+        tables = [f"raw.{name}" for name in RAW]
+        tables.extend(f"dw.dim_{name}" for name in DIMS)
+        tables.extend(f"dw.fact_{name}" for name in FACTS)
+        with closing(PostgresHook(CONN_ID).get_conn()) as conn, conn, conn.cursor() as cur:
+            cur.execute("SELECT name FROM unnest(%s::text[]) AS name WHERE to_regclass(name) IS NULL",
+                        (tables,))
+            missing = [row[0] for row in cur.fetchall()]
+            cur.execute("SELECT to_regnamespace('staging')")
+            if cur.fetchone()[0] is None:
+                missing.append("staging schema")
+            if missing:
+                raise ValueError("Missing warehouse prerequisites: " + ", ".join(missing))
+
     @task
     def extract():
         with closing(PostgresHook(CONN_ID).get_conn()) as conn, conn, conn.cursor() as cur:
@@ -193,12 +214,32 @@ def parallel_etl():
                 raise ValueError(f"Row count mismatch for dw.fact_{name}")
             return loaded
 
+    @task
+    def check_load():
+        counts = {}
+        with closing(PostgresHook(CONN_ID).get_conn()) as conn, conn, conn.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            for name, measures in MEASURES.items():
+                totals = ", ".join(f"sum({column})" for column in measures)
+                cur.execute(f"SELECT count(*), {totals} FROM staging.parallel_fact_{name}")
+                expected = cur.fetchone()
+                cur.execute(f"SELECT count(*), {totals} FROM dw.fact_{name}")
+                actual = cur.fetchone()
+                if expected != actual:
+                    raise ValueError(
+                        f"dw.fact_{name} mismatch (rows, {', '.join(measures)}): "
+                        f"staging={expected}, warehouse={actual}"
+                    )
+                counts[name] = actual[0]
+        return counts
+
     dims = [load_dim.override(task_id=f"load_dim_{name}")(name) for name in DIMS]
     facts = [load_fact.override(task_id=f"load_fact_{name}")(name) for name in FACTS]
 
-    extract() >> transform() >> dims
+    check_tables() >> extract() >> transform() >> dims
     for dim in dims:
         dim >> facts
+    facts >> check_load()
 
 
 dag = parallel_etl()
