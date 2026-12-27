@@ -196,8 +196,7 @@ BEGIN
            customer_ts,
            estimated_ts,
            (customer_ts::DATE - purchase_ts::DATE)            AS delivery_days,
-           CASE WHEN customer_ts IS NULL THEN NULL
-                ELSE customer_ts > estimated_ts END           AS is_late
+           customer_ts::date > estimated_ts::date           AS is_late
     FROM (
         SELECT DISTINCT ON (order_id)
                order_id,

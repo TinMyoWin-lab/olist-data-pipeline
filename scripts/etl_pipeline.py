@@ -272,9 +272,11 @@ def transform_orders(raw):
               "delivered_customer_ts", "estimated_delivery_ts"]:
         df[c] = to_ts(df[c])
     df["delivery_days"] = (df["delivered_customer_ts"] - df["purchase_ts"]).dt.days.astype("Int64")
-    is_late = (df["delivered_customer_ts"] > df["estimated_delivery_ts"]).astype("boolean")
-    is_late[df["delivered_customer_ts"].isna()] = pd.NA            # not delivered = unknown
-    df["is_late"] = is_late
+    delivered = df["delivered_customer_ts"].dt.normalize()
+    estimated = df["estimated_delivery_ts"].dt.normalize()
+    df["is_late"] = (delivered > estimated).astype("boolean").mask(
+        delivered.isna() | estimated.isna()
+    )
     return df
 
 
